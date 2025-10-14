@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Python Flask Chatbot</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom scrollbar styling for better aesthetics */
+        #chat-window::-webkit-scrollbar {
+            width: 8px;
+        }
+        #chat-window::-webkit-scrollbar-track {
+            background: #f7f7f7;
+        }
+        #chat-window::-webkit-scrollbar-thumb {
+            background: #cbd5e1; /* slate-300 */
+            border-radius: 4px;
+        }
+        #chat-window::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8; /* slate-400 */
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center font-sans p-4">
+
+    <div class="w-full max-w-lg bg-white shadow-2xl rounded-xl flex flex-col h-[85vh] md:h-[90vh]">
+        <!-- Header -->
+        <header class="p-4 bg-indigo-600 text-white rounded-t-xl shadow-md flex justify-between items-center">
+            <h1 class="text-xl font-bold">Python Chat Proxy</h1>
+            <span class="text-sm font-light opacity-80">Powered by Gemini & Flask</span>
+        </header>
+
+        <!-- Chat Window -->
+        <div id="chat-window" class="flex-grow p-4 space-y-4 overflow-y-auto">
+            <!-- Initial Bot Message -->
+            <div class="flex justify-start">
+                <div class="bg-indigo-100 text-indigo-800 p-3 rounded-tr-xl rounded-b-xl max-w-xs shadow-md">
+                    Hello! I'm your Python-backed chatbot. Ask me anything!
+                </div>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="p-4 border-t border-gray-200">
+            <div id="error-message" class="text-red-600 text-sm mb-2 hidden"></div>
+            <div class="flex space-x-3">
+                <input type="text" id="user-input" placeholder="Type your message..."
+                       class="flex-grow p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                       autocomplete="off">
+                <button id="send-button"
+                        class="bg-indigo-600 text-white p-3 rounded-lg shadow-lg hover:bg-indigo-700 transition duration-150 active:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed">
+                    Send
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const chatWindow = document.getElementById('chat-window');
+        const userInput = document.getElementById('user-input');
+        const sendButton = document.getElementById('send-button');
+        const errorMessageDiv = document.getElementById('error-message');
+
+        // Initialize chat history with the system role (optional, but good for context)
+        // Note: The structure must match the Gemini API format.
+        let chatHistory = [];
+
+        function displayMessage(text, sender) {
+            const messageContainer = document.createElement('div');
+            messageContainer.className = 'flex ' + (sender === 'user' ? 'justify-end' : 'justify-start');
+
+            const messageBubble = document.createElement('div');
+            messageBubble.className = 'p-3 rounded-xl max-w-xs shadow-md ' +
+                (sender === 'user'
+                    ? 'bg-indigo-600 text-white rounded-br-none'
+                    : 'bg-indigo-100 text-indigo-800 rounded-tl-none');
+
+            // Use simple Markdown rendering for basic formatting
+            const htmlText = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                                 .replace(/\n/g, '<br>');
+
+            messageBubble.innerHTML = htmlText;
+            messageContainer.appendChild(messageBubble);
+            chatWindow.appendChild(messageContainer);
+
+            // Scroll to the latest message
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        }
+
+        function toggleLoading(isLoading) {
+            sendButton.disabled = isLoading;
+            userInput.disabled = isLoading;
+            sendButton.textContent = isLoading ? '...' : 'Send';
+        }
+
+        async function sendMessage() {
+            const userText = userInput.value.trim();
+            if (!userText) return;
+
+            // Clear previous error
+            errorMessageDiv.classList.add('hidden');
+
+            // 1. Display user message and clear input
+            displayMessage(userText, 'user');
+            userInput.value = '';
+
+            // 2. Update chat history for the API payload
+            chatHistory.push({ role: "user", parts: [{ text: userText }] });
+
+            // 3. Toggle loading state
+            toggleLoading(true);
+
+            // 4. Create placeholder for bot response
+            const botMessageContainer = document.createElement('div');
+            botMessageContainer.className = 'flex justify-start';
+            const botMessageBubble = document.createElement('div');
+            botMessageBubble.className = 'bg-indigo-100 text-indigo-800 p-3 rounded-xl rounded-tl-none max-w-xs shadow-md animate-pulse';
+            botMessageBubble.textContent = 'Thinking...';
+            botMessageContainer.appendChild(botMessageBubble);
+            chatWindow.appendChild(botMessageContainer);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+
+
+            try {
+                // The request is sent to the Flask server's /chat endpoint
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    // Send the entire chat history for context
+                    body: JSON.stringify({ chatHistory: chatHistory })
+                });
+
+                if (!response.ok) {
+                    const errorJson = await response.json();
+                    throw new Error(errorJson.error || `HTTP error! Status: ${response.status}`);
+                }
+
+                const result = await response.json();
+
+                // Extract the generated text from the model's response
+                const botResponseText = result.candidates[0].content.parts[0].text;
+
+                // 5. Update the placeholder with the final response
+                botMessageBubble.classList.remove('animate-pulse');
+                botMessageBubble.textContent = ''; // Clear 'Thinking...'
+                const htmlText = botResponseText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                                                 .replace(/\n/g, '<br>');
+                botMessageBubble.innerHTML = htmlText;
+
+
+                // 6. Add the bot's response to the chat history
+                chatHistory.push({ role: "model", parts: [{ text: botResponseText }] });
+
+            } catch (error) {
+                console.error("Chat Error:", error);
+
+                // Display error message to the user
+                errorMessageDiv.textContent = `Error: ${error.message}`;
+                errorMessageDiv.classList.remove('hidden');
+
+                // Revert the last user message from history so we don't send it again
+                chatHistory.pop();
+
+                // Remove the "Thinking..." message
+                if(botMessageContainer) {
+                    botMessageContainer.remove();
+                }
+
+                // Append an error message bubble if the placeholder wasn't removed
+                displayMessage("Sorry, I encountered an error while processing your request. Please check the server logs.", 'bot');
+            } finally {
+                toggleLoading(false);
+                chatWindow.scrollTop = chatWindow.scrollHeight;
+            }
+        }
+
+        sendButton.addEventListener('click', sendMessage);
+        userInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !sendButton.disabled) {
+                sendMessage();
+            }
+        });
+
+        // Initialize with one model message to set the initial tone
+        chatHistory.push({ role: "model", parts: [{ text: "Hello! I'm your Python-backed chatbot. Ask me anything!" }] });
+    </script>
+</body>
+</html>
+
